@@ -24,6 +24,7 @@ import math
 import random
 import re
 import uuid
+from fractions import Fraction
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
@@ -339,6 +340,53 @@ def tick():
 # ---------------------------------------------------------------- standings
 
 
+def win_rate_standings(db, contest_id):
+    """Contest #2 counts first places across all published experimental finals."""
+    results = db.execute("""
+        SELECT m.mode, m.seat_json, m.result_json
+        FROM jobs j JOIN matches m ON m.job_id=j.id
+        WHERE j.contest_id=? AND j.kind='contest-final' AND m.public=1
+          AND m.status='complete' AND m.result_json IS NOT NULL AND m.mode IN (2,4,8)
+    """, (contest_id,))
+    counts = {}
+    games = {str(mode): 0 for mode in MODES}
+    for match in results:
+        mode = str(match["mode"])
+        stats = json.loads(match["result_json"])["stats"]
+        games[mode] += 1
+        for seat, player in enumerate(json.loads(match["seat_json"])):
+            modes = counts.setdefault(player["id"], {})
+            cell = modes.setdefault(mode, {"wins": 0, "games": 0})
+            cell["games"] += 1
+            cell["wins"] += stats[str(seat)]["rank"] == 1
+
+    boards = {"overall": [], **{mode: [] for mode in games}}
+    for vid, version in version_rows(db, counts).items():
+        if version["language"] != "cpp":
+            continue
+        stats = counts[vid]
+        bot = dict(version_id=vid, bot_id=version["bot_id"], bot_name=version["name"],
+                   version=version["version"])
+        rates = {}
+        for mode, cell in stats.items():
+            rates[mode] = Fraction(cell["wins"], cell["games"])
+            boards[mode].append(dict(bot, **cell, win_rate=rates[mode]))
+        if len(rates) == len(MODES):
+            boards["overall"].append(dict(bot, modes=stats, games=sum(c["games"] for c in stats.values()),
+                                          win_rate=sum(rates.values()) / len(MODES)))
+
+    for rows in boards.values():
+        rows.sort(key=lambda r: (-r["win_rate"], r["bot_name"], r["version_id"]))
+        previous = None
+        for position, row in enumerate(rows, 1):
+            if row["win_rate"] != previous:
+                previous, rank = row["win_rate"], position
+            row["rank"] = rank
+            row["win_rate"] = float(row["win_rate"])
+    return {"stage": "final", "final": True, "computed_at": now(), "standings": boards,
+            "games_by_mode": games}
+
+
 def compute(db, contest, stage, scenario=None):
     """Standings per mode and overall for the bench or the final stage.
 
@@ -547,13 +595,17 @@ def contest_detail(key: str, request: Request):
 
 
 @router.get("/api/contests/{key}/standings")
-def contest_standings(key: str, request: Request, stage: str = "bench"):
+def contest_standings(key: str, request: Request, stage: str | None = None):
     user = user_for(request, False)
-    if stage not in ("bench", "final"):
+    if stage is not None and stage not in ("bench", "final"):
         raise HTTPException(400, "stage 只能是 bench 或 final。")
     with connect() as db:
         row = load(db, key, user)
         state = status(row)
+        aggregate = row["slug"] == "test-2" and json.loads(row["config_json"]).get("experimental")
+        if aggregate and stage != "bench":
+            return win_rate_standings(db, row["id"])
+        stage = stage or "bench"
         if row["standings_json"]:
             frozen = json.loads(row["standings_json"])
             return {"stage": stage, "final": True, "computed_at": frozen["computed_at"], "standings": frozen[stage]}

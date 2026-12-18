@@ -37,6 +37,48 @@ class ExperimentTest(unittest.TestCase):
     def cleanup(self):
         self.client.close();S.DATA=self.old;self.temp.cleanup();rating._cache['key']=None
 
+    def test_contest_two_win_rates_combine_public_finals_by_mode(self):
+        frozen = json.dumps({"computed_at": 123, "bench": {"overall": []}, "final": {"overall": []}})
+        with connect() as db:
+            db.execute("""INSERT INTO contests(id,slug,title,number,open_at,close_at,published,config_json,
+                          finalized_at,standings_json,created_at,updated_at)
+                          VALUES('two','test-2','two',2,0,1,1,'{"experimental":true}',2,?,0,0)""", (frozen,))
+            for job, kind, contest in [('first','contest-final','two'), ('second','contest-final','two'),
+                                       ('practice','private','two'), ('elsewhere','contest-final',None)]:
+                db.execute("INSERT INTO jobs(id,name,kind,config_json,created_at,contest_id) VALUES(?,?,?,'{}',0,?)",
+                           (job,job,kind,contest))
+            def play(key, job, mode, winner, *, public=1, status='complete'):
+                seats = [{"id": f"v{i}"} for i in range(mode)]
+                stats = {str(i): {"rank": 1 if i == winner else 2} for i in range(mode)}
+                db.execute("""INSERT INTO matches(id,job_id,mode,seed,seat_json,result_json,public,status,created_at)
+                              VALUES(?,?,?,?,?,?,?,?,0)""",
+                           (str(key),job,mode,key,json.dumps(seats),json.dumps({"stats": stats}),public,status))
+            play(1,'first',2,0)
+            play(2,'first',4,1)
+            play(3,'second',4,0)
+            for seed in range(4,10):
+                play(seed,'second',8,1)
+            play(10,'first',2,1,public=0)
+            play(11,'first',2,1,status='failed')
+            play(12,'practice',2,1)
+            play(13,'elsewhere',2,1)
+        url = '/api/contests/test-2/standings'
+        result = self.client.get(url).json()
+        self.assertEqual(result['games_by_mode'], {'2':1, '4':2, '8':6})
+        boards = result['standings']
+        self.assertEqual(self.client.get(url+'?stage=final').json()['standings'], boards)
+        self.assertEqual([r['version_id'] for r in boards['overall']], ['v0','v1'])
+        self.assertEqual([r['rank'] for r in boards['overall']], [1,1])
+        self.assertEqual(boards['overall'][0]['win_rate'], 0.5)
+        self.assertEqual(boards['overall'][0]['modes']['8'], {'wins':0,'games':6})
+        self.assertEqual(boards['8'][0]['version_id'], 'v1')
+        self.assertEqual(boards['8'][0]['win_rate'], 1)
+        self.assertEqual(len(boards['4']),4)
+        self.assertEqual(len(boards['8']),8)
+        self.assertEqual(self.client.get(url+'?stage=bench').json()['computed_at'],123)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT standings_json FROM contests WHERE id='two'").fetchone()[0],frozen)
+
     def test_schedule_covers_rules_modes_baselines_and_every_seat(self):
         cases=E.scenarios();self.assertEqual(len(cases),28)
         self.assertEqual(len({c['match_seeds'][0] for c in cases}),28)

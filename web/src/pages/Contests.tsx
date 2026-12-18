@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import RuleExperiments from "./RuleExperiments";
+import ContestWinRates from "./ContestWinRates";
 import { Empty, ErrorBox, Loading, ModeLabel, PageHead, Panel, Status, Tag } from "@/components/pixel";
 import { UserAvatar } from "@/components/UserAvatar";
 import { CatalogSelect, SetupCells, correctionLabel, useCatalog } from "@/components/ModelBadge";
@@ -151,6 +152,7 @@ function ContestDetail({ user, slug, tab }: { user: User | null; slug: string; t
   if (loading) return <Loading />;
   if (!data) return <ErrorBox message={error || "比赛不存在。"} />;
   const c = data;
+  const winRates = c.experimental && c.slug === "test-2";
   const tabs = ["overview", "standings", ...(c.practice ? ["tier"] : []), ...(c.experimental ? ["experiments"] : []), "matches", "rules", ...(user ? ["mine"] : []), ...(user?.is_admin ? ["admin"] : [])];
   const active = tabs.includes(tab) ? tab : "overview";
   return (
@@ -167,7 +169,7 @@ function ContestDetail({ user, slug, tab }: { user: User | null; slug: string; t
         }
         description={
           <>
-            {c.summary && <span className="mb-2 block">{c.summary}</span>}
+            {c.summary && !(winRates && active === "standings") && <span className="mb-2 block">{c.summary}</span>}
             <span className="flex flex-wrap items-center gap-2">
               <StatusTag status={c.status} /> <Countdown contest={c} />
             </span>
@@ -196,7 +198,7 @@ function ContestDetail({ user, slug, tab }: { user: User | null; slug: string; t
               <Flag size={14} /> 概览
             </TabsTrigger>
             <TabsTrigger value="standings" className="px-4">
-              <Scale size={14} /> 排行
+              <Scale size={14} /> {winRates ? "胜率榜" : "排行"}
             </TabsTrigger>
             {c.practice && (
               <TabsTrigger value="tier" className="px-4">
@@ -232,7 +234,9 @@ function ContestDetail({ user, slug, tab }: { user: User | null; slug: string; t
             <Markdown text={c.rules_text} skipTitle />
           </Panel>
         </TabsContent>
-        <TabsContent value="standings">{active === "standings" && <StandingsView contest={c} user={user} />}</TabsContent>
+        <TabsContent value="standings" className="min-w-0">
+          {active === "standings" && (winRates ? <ContestWinRates slug={c.slug} /> : <StandingsView contest={c} user={user} />)}
+        </TabsContent>
         {c.experimental && <TabsContent value="experiments">{active === "experiments" && <RuleExperiments slug={c.slug} />}</TabsContent>}
         {user && <TabsContent value="mine">{active === "mine" && <MyEntries contest={c} user={user} onChange={refresh} />}</TabsContent>}
         {user?.is_admin && (

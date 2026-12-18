@@ -25,6 +25,9 @@ export default function RuleExperiments({ slug }: { slug: string }) {
   const diag = d.diagnostics.find((item) => item.mode === Number(mode));
   return <div className="flex min-w-0 flex-col gap-5">
     <ErrorBox message={report.error} />
+    {slug === "test-2" && (
+      <a className="self-start text-blue hover:underline" href="/contests/test-2/standings">查看全地图、全种子胜率榜 →</a>
+    )}
     <div className="pixel-frame p-4">
       <p className="mt-0">{d.selected_batch.label} · 每步 {d.selected_batch.turn_timeout_ms} ms · 单 Bot CPU {d.selected_batch.bot_cpu_percent}%{d.selected_batch.worker_cpus?.length ? " · 每场独立 1 核" : ""}</p>
       <p>执行主机：{d.execution_host} · 已完成 {number(d.progress.counts.complete || 0)} / {number(d.progress.total)} 场 · 运行 {number(d.progress.counts.running || 0)} · 等待 {number(d.progress.counts.queued || 0)} · 失败 {number(d.progress.counts.failed || 0)}{d.progress.counts.cancelled ? ` · 停止派发 ${number(d.progress.counts.cancelled)}` : ""}</p>
